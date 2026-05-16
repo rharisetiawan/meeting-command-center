@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import TabSwitcher from "@/components/TabSwitcher";
 import PreMeetingTab from "@/components/PreMeetingTab";
 import PostMeetingTab from "@/components/PostMeetingTab";
@@ -9,6 +10,19 @@ const TABS = ["Pre-Meeting", "Post-Meeting"];
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState(0);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const router = useRouter();
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/logout", { method: "POST" });
+      router.replace("/login");
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
 
   return (
     <div className="flex-1 flex flex-col">
@@ -19,6 +33,17 @@ export default function Home() {
       </div>
 
       <div className="relative z-10 flex-1 flex flex-col w-full max-w-[900px] mx-auto px-4 sm:px-6 py-8 sm:py-12">
+        {/* Top bar with logout */}
+        <div className="flex justify-end mb-2">
+          <button
+            onClick={handleLogout}
+            disabled={loggingOut}
+            className="text-xs text-muted hover:text-foreground border border-border rounded-lg px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {loggingOut ? "Keluar..." : "Logout"}
+          </button>
+        </div>
+
         {/* Header */}
         <header className="text-center mb-10">
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-surface border border-border text-xs font-medium text-muted mb-5">
@@ -30,8 +55,8 @@ export default function Home() {
             <span className="text-foreground">Command Center</span>
           </h1>
           <p className="text-muted text-sm sm:text-base max-w-md mx-auto">
-            Automate your meeting workflow — from agendas to summaries, action
-            items, and Google Workspace sync.
+            Otomatisasi workflow meeting — dari agenda, summary, sampai sync ke
+            Google Workspace.
           </p>
         </header>
 
@@ -56,7 +81,7 @@ export default function Home() {
           <p className="text-xs text-muted/40">
             Meeting Command Center ·{" "}
             <span className="text-muted/30">
-              Powered by Claude & Google Workspace
+              Powered by Gemini & Google Workspace
             </span>
           </p>
         </footer>
