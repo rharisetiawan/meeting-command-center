@@ -29,19 +29,72 @@ const SHEET_HEADER_ROW = [
 
 let cachedAuth: InstanceType<typeof google.auth.JWT> | null = null;
 
-function getAuth(): InstanceType<typeof google.auth.JWT> {
-  if (cachedAuth) return cachedAuth;
-
-  const email = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
+/**
+ * Resolve service account credentials dari env. Mendukung 2 format:
+ *
+ *   1. PEM split: GOOGLE_SERVICE_ACCOUNT_EMAIL + GOOGLE_PRIVATE_KEY (PEM string)
+ *   2. JSON paste: GOOGLE_PRIVATE_KEY = isi penuh file service-account.json
+ *      (email auto-derive dari field `client_email` di JSON-nya)
+ *
+ * Format #2 lebih praktis: user tinggal paste file JSON dari Google Cloud
+ * tanpa harus extract field manual.
+ */
+function resolveCredentials(): { email: string; privateKey: string } {
   const rawKey = process.env.GOOGLE_PRIVATE_KEY;
-  if (!email || !rawKey) {
+  const envEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
+
+  if (!rawKey) {
     throw new Error(
-      "Google Service Account credentials tidak ter-set. Tambah GOOGLE_SERVICE_ACCOUNT_EMAIL & GOOGLE_PRIVATE_KEY (lihat .env.example)."
+      "GOOGLE_PRIVATE_KEY tidak ter-set. Tambah ke environment (lihat .env.example)."
     );
   }
 
-  // Vercel & shell escaping menyimpan newline sebagai literal \\n
-  const privateKey = rawKey.replace(/\\n/g, "\n");
+  // Coba parse sebagai service account JSON dulu (lebih friendly)
+  const trimmed = rawKey.trim();
+  if (trimmed.startsWith("{")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error(
+        "GOOGLE_PRIVATE_KEY terlihat seperti JSON tapi gagal di-parse. " +
+          "Pastikan paste isi file service-account JSON dengan benar."
+      );
+    }
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      typeof (parsed as { private_key?: unknown }).private_key !== "string"
+    ) {
+      throw new Error(
+        "GOOGLE_PRIVATE_KEY berupa JSON tapi tidak punya field `private_key`. " +
+          "Pastikan ini service account JSON dari Google Cloud."
+      );
+    }
+    const obj = parsed as { private_key: string; client_email?: string };
+    const email = envEmail || obj.client_email;
+    if (!email) {
+      throw new Error(
+        "Tidak bisa menentukan service account email. " +
+          "Set GOOGLE_SERVICE_ACCOUNT_EMAIL atau pastikan JSON punya field `client_email`."
+      );
+    }
+    return { email, privateKey: obj.private_key };
+  }
+
+  // Format #1: PEM string. Vercel & shell escaping menyimpan newline sebagai literal \\n
+  if (!envEmail) {
+    throw new Error(
+      "GOOGLE_SERVICE_ACCOUNT_EMAIL tidak ter-set. Tambah ke environment (lihat .env.example)."
+    );
+  }
+  return { email: envEmail, privateKey: rawKey.replace(/\\n/g, "\n") };
+}
+
+function getAuth(): InstanceType<typeof google.auth.JWT> {
+  if (cachedAuth) return cachedAuth;
+
+  const { email, privateKey } = resolveCredentials();
 
   cachedAuth = new google.auth.JWT({
     email,
