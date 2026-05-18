@@ -6,8 +6,9 @@ import TabSwitcher from "@/components/TabSwitcher";
 import PreMeetingTab from "@/components/PreMeetingTab";
 import PostMeetingTab from "@/components/PostMeetingTab";
 import WeeklyDigestTab from "@/components/WeeklyDigestTab";
+import PreferencesTab from "@/components/PreferencesTab";
 
-const TABS = ["Pre-Meeting", "Post-Meeting", "Weekly Digest"];
+const TABS = ["Pre-Meeting", "Post-Meeting", "Weekly Digest", "Preferences"];
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState(0);
@@ -76,6 +77,7 @@ export default function Home() {
             {activeTab === 0 && <PreMeetingTab />}
             {activeTab === 1 && <PostMeetingTab />}
             {activeTab === 2 && <WeeklyDigestTab />}
+            {activeTab === 3 && <PreferencesTab />}
           </div>
         </main>
 

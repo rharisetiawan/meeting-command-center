@@ -2,17 +2,17 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import type {
   MeetingMetadata,
-  MeetingType,
   ProcessRequest,
   ProcessResponse,
 } from "@/lib/types";
-import { MEETING_TYPE_LABELS } from "@/lib/types";
 import { getLLMProvider } from "@/lib/llm";
 import {
   appendActionItemsToGoogleSheets,
   appendExecutiveToGoogleDocs,
   appendInternalToGoogleDocs,
 } from "@/lib/google";
+import { addTrackerItem } from "@/lib/tracker";
+import { getMeetingTypes } from "@/lib/settings";
 
 // ============================================================
 // POST /api/process-meeting
@@ -21,18 +21,27 @@ import {
 // 3. Sync paralel:
 //    - Executive outline → Google Doc shared (untuk Jeremy/JD).
 //    - Internal long-form → Google Doc pribadi (opsional).
-//    - Action items → Google Sheet tracker.
+//    - Action items → Google Sheet "Sheet1" tracker (legacy).
+//    - Action items → Google Sheet "Tracker" tab (sumber Weekly Digest).
 // 4. Return data + status per service.
 // ============================================================
 
 const MAX_TRANSCRIPT_LENGTH = 200_000; // ~50k tokens, masih comfortable di Gemini context
 
-const VALID_MEETING_TYPES: MeetingType[] = Object.keys(
-  MEETING_TYPE_LABELS
-) as MeetingType[];
+async function getValidMeetingTypeIds(): Promise<string[]> {
+  try {
+    const types = await getMeetingTypes();
+    return types.map((t) => t.id);
+  } catch {
+    // If settings sheet read fails, fall back to built-in defaults so the
+    // endpoint still works.
+    return ["jeremy_jd", "melvil", "ampm", "internal", "other"];
+  }
+}
 
-function validateMetadata(
-  raw: unknown
+function validateMetadataShape(
+  raw: unknown,
+  validTypes: string[]
 ): { ok: true; metadata: MeetingMetadata } | { ok: false; error: string } {
   if (!raw || typeof raw !== "object") {
     return { ok: false, error: "metadata is required." };
@@ -40,10 +49,10 @@ function validateMetadata(
   const m = raw as Record<string, unknown>;
 
   const type = m.type;
-  if (typeof type !== "string" || !VALID_MEETING_TYPES.includes(type as MeetingType)) {
+  if (typeof type !== "string" || !validTypes.includes(type)) {
     return {
       ok: false,
-      error: `metadata.type harus salah satu dari: ${VALID_MEETING_TYPES.join(", ")}.`,
+      error: `metadata.type harus salah satu dari: ${validTypes.join(", ")}.`,
     };
   }
 
@@ -87,7 +96,7 @@ function validateMetadata(
   return {
     ok: true,
     metadata: {
-      type: type as MeetingType,
+      type,
       title,
       date,
       participants,
@@ -117,7 +126,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const metaValidation = validateMetadata(body.metadata);
+    const validTypes = await getValidMeetingTypeIds();
+    const metaValidation = validateMetadataShape(body.metadata, validTypes);
     if (!metaValidation.ok) {
       return NextResponse.json<ProcessResponse>(
         { success: false, error: metaValidation.error },
@@ -150,11 +160,42 @@ export async function POST(request: NextRequest) {
     let googleDocsError: string | undefined;
     let googleSheetsError: string | undefined;
 
-    const [execResult, internalResult, sheetsResult] = await Promise.allSettled([
-      appendExecutiveToGoogleDocs(data, metadata),
-      appendInternalToGoogleDocs(data, metadata),
-      appendActionItemsToGoogleSheets(data, metadata),
-    ]);
+    // Source string yang dipakai untuk row Tracker — biar Weekly Digest
+    // bisa trace asal-usul item.
+    const trackerSource = `Meeting ${metadata.type} ${metadata.date}`;
+
+    // Bangun job append ke Tracker (1 row per action item).
+    const trackerJobs = data.actionItems.map((ai) =>
+      addTrackerItem({
+        topic: ai.task,
+        // Map ActionItemStatus → TrackerStatus
+        status:
+          ai.status === "Done"
+            ? "Done"
+            : ai.status === "In Progress"
+              ? "In Progress"
+              : ai.status === "Blocked"
+                ? "Blocked"
+                : "To Discuss",
+        priority: "Medium",
+        stakeholder: ai.pic,
+        source: trackerSource,
+        nextAction: ai.timeline ? `Timeline: ${ai.timeline}` : undefined,
+      }).catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error("[API] Tracker append error:", msg);
+        // Tidak throw — biarkan Promise.allSettled lain tetap jalan.
+        return null;
+      })
+    );
+
+    const [execResult, internalResult, sheetsResult, ...trackerResults] =
+      await Promise.allSettled([
+        appendExecutiveToGoogleDocs(data, metadata),
+        appendInternalToGoogleDocs(data, metadata),
+        appendActionItemsToGoogleSheets(data, metadata),
+        ...trackerJobs,
+      ]);
 
     if (execResult.status === "rejected") {
       googleDocsStatus = "error";
@@ -177,8 +218,6 @@ export async function POST(request: NextRequest) {
       googleDocsError = googleDocsError
         ? `${googleDocsError}; Internal doc: ${msg}`
         : `Internal doc: ${msg}`;
-      // Jangan flip status jadi error kalau executive berhasil — biar UX-nya jelas
-      // bahwa shared doc tetap ter-sync.
     }
 
     if (sheetsResult.status === "rejected") {
@@ -188,6 +227,18 @@ export async function POST(request: NextRequest) {
           ? sheetsResult.reason.message
           : String(sheetsResult.reason);
       console.error("[API] Sheet sync error:", googleSheetsError);
+    }
+
+    // Tracker append errors: aggregate count for the response. Tidak diangkat
+    // ke googleSheetsStatus utama karena legacy Sheet1 tracker tetap primary.
+    const trackerFailed = trackerResults.filter(
+      (r) => r.status === "rejected" || (r.status === "fulfilled" && r.value === null)
+    ).length;
+    if (trackerFailed > 0) {
+      const note = `Tracker tab: ${trackerFailed} of ${trackerJobs.length} action items gagal di-sync. Cek kolom Logs Vercel.`;
+      googleSheetsError = googleSheetsError
+        ? `${googleSheetsError}; ${note}`
+        : note;
     }
 
     return NextResponse.json<ProcessResponse>({
