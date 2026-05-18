@@ -2,12 +2,12 @@
 // Meeting Command Center — Shared TypeScript Interfaces
 // ============================================================
 
-export type MeetingType =
-  | "jeremy_jd"
-  | "melvil"
-  | "ampm"
-  | "internal"
-  | "other";
+/**
+ * Meeting type id. Free-form string so the user can add custom types
+ * via Preferences. The five built-in defaults are kept as documented
+ * fallbacks; lookup by id should always tolerate unknown values.
+ */
+export type MeetingType = string;
 
 export type ActionItemStatus =
   | "Pending"
@@ -15,7 +15,12 @@ export type ActionItemStatus =
   | "Done"
   | "Blocked";
 
-export const MEETING_TYPE_LABELS: Record<MeetingType, string> = {
+/**
+ * Built-in default meeting type labels. Used as fallback when the
+ * Settings sheet is empty or unreachable. The dynamic list (with user
+ * additions) is fetched from `/api/preferences`.
+ */
+export const MEETING_TYPE_LABELS: Record<string, string> = {
   jeremy_jd: "Jeremy + JD",
   melvil: "Melvil (Team Lead)",
   ampm: "AMPM",
@@ -184,5 +189,49 @@ export interface TrackerAddRequest {
 export interface TrackerAddResponse {
   success: boolean;
   item?: TrackerItem;
+  error?: string;
+}
+
+// ============================================================
+// Preferences (runtime settings)
+// ============================================================
+
+export interface MeetingTypeEntry {
+  id: string;
+  label: string;
+}
+
+export interface PreferencesGetResponse {
+  success: boolean;
+  meetingTypes?: MeetingTypeEntry[];
+  /** Plain (non-secret) settings that the UI can pre-fill. */
+  settings?: Record<string, string>;
+  /** Map of secret key → whether a value is stored in the Sheet. */
+  secretConfigured?: Record<string, boolean>;
+  /** Map of key → whether an env-var fallback exists. */
+  envFallbacks?: Record<string, boolean>;
+  error?: string;
+}
+
+export interface ChangePasswordRequest {
+  action: "change_password";
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface SetMeetingTypesRequest {
+  action: "set_meeting_types";
+  types: MeetingTypeEntry[];
+}
+
+export interface SetSettingsRequest {
+  action: "set_settings";
+  settings: Record<string, string>;
+}
+
+export interface PreferencesPostResponse {
+  success: boolean;
+  meetingTypes?: MeetingTypeEntry[];
+  warning?: string;
   error?: string;
 }

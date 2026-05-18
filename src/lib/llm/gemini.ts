@@ -16,8 +16,7 @@ import {
   type WeeklyDigestOutput,
   type WeeklyDigestRequest,
 } from "../types";
-
-const DEFAULT_MODEL = "gemini-2.5-flash";
+import { getGeminiApiKey, getGeminiModel } from "../settings";
 
 const RESPONSE_SCHEMA = {
   type: Type.OBJECT,
@@ -89,7 +88,10 @@ const RESPONSE_SCHEMA = {
 };
 
 function buildSystemPrompt(metadata: MeetingMetadata): string {
-  const typeLabel = MEETING_TYPE_LABELS[metadata.type] ?? "Meeting";
+  // Lookup is async (settings sheet) so we accept either a pre-resolved label
+  // via metadata.title fallback or fall back to the static dictionary to
+  // keep this function synchronous and prompt-build cheap.
+  const typeLabel = MEETING_TYPE_LABELS[metadata.type] ?? metadata.type;
   const participants =
     metadata.participants && metadata.participants.length > 0
       ? metadata.participants.join(", ")
@@ -330,14 +332,14 @@ export const geminiProvider: LLMProvider = {
     transcript: string,
     metadata: MeetingMetadata
   ): Promise<MeetingOutput> {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await getGeminiApiKey();
     if (!apiKey) {
       throw new Error(
-        "GEMINI_API_KEY is not configured. Add it to your environment (lihat .env.example)."
+        "Gemini API key belum di-set. Buka tab Preferences → LLM Settings, atau set GEMINI_API_KEY di env."
       );
     }
 
-    const model = process.env.GEMINI_MODEL ?? DEFAULT_MODEL;
+    const model = await getGeminiModel();
     const ai = getClient(apiKey);
 
     const response = await ai.models.generateContent({
@@ -380,13 +382,13 @@ export const geminiProvider: LLMProvider = {
     items: TrackerItem[],
     request: WeeklyDigestRequest
   ): Promise<WeeklyDigestOutput> {
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = await getGeminiApiKey();
     if (!apiKey) {
       throw new Error(
-        "GEMINI_API_KEY is not configured. Add it to your environment (see .env.example)."
+        "Gemini API key belum di-set. Buka tab Preferences → LLM Settings, atau set GEMINI_API_KEY di env."
       );
     }
-    const model = process.env.GEMINI_MODEL ?? DEFAULT_MODEL;
+    const model = await getGeminiModel();
     const ai = getClient(apiKey);
 
     const itemsText = trackerItemsToBullets(items);

@@ -126,6 +126,23 @@ function formatHumanDate(isoDate: string): string {
   });
 }
 
+/**
+ * Resolve meeting-type id to a human label. Looks up the user-managed list
+ * from Settings sheet first, falls back to the built-in defaults, finally
+ * to the id itself.
+ */
+async function resolveMeetingTypeLabel(typeId: string): Promise<string> {
+  try {
+    const { getMeetingTypes } = await import("./settings");
+    const types = await getMeetingTypes();
+    const match = types.find((t) => t.id === typeId);
+    if (match) return match.label;
+  } catch {
+    // ignore, fall through
+  }
+  return MEETING_TYPE_LABELS[typeId] ?? typeId;
+}
+
 function formatShortDate(isoDate: string): string {
   const d = new Date(isoDate);
   if (Number.isNaN(d.getTime())) return isoDate;
@@ -219,10 +236,11 @@ export async function appendExecutiveToGoogleDocs(
   data: MeetingOutput,
   metadata: MeetingMetadata
 ): Promise<void> {
-  const docId = process.env.GOOGLE_DOC_ID;
+  const { getGoogleDocId } = await import("./settings");
+  const docId = await getGoogleDocId();
   if (!docId) {
     throw new Error(
-      "GOOGLE_DOC_ID tidak ter-set. Tambah ke environment (lihat .env.example)."
+      "Google Doc ID (executive/leadership) belum di-set. Buka tab Preferences → Google Workspace, atau set GOOGLE_DOC_ID di env."
     );
   }
 
@@ -230,7 +248,7 @@ export async function appendExecutiveToGoogleDocs(
   const docs = google.docs({ version: "v1", auth });
   const insertAt = await getDocEndIndex(docs, docId);
 
-  const meetingLabel = MEETING_TYPE_LABELS[metadata.type] ?? "Meeting";
+  const meetingLabel = await resolveMeetingTypeLabel(metadata.type);
   const dateStr = formatHumanDate(metadata.date);
   const title = metadata.title
     ? `${metadata.title} — ${meetingLabel}`
@@ -295,14 +313,15 @@ export async function appendInternalToGoogleDocs(
   data: MeetingOutput,
   metadata: MeetingMetadata
 ): Promise<boolean> {
-  const docId = process.env.GOOGLE_DOC_INTERNAL_ID;
+  const { getGoogleDocInternalId } = await import("./settings");
+  const docId = await getGoogleDocInternalId();
   if (!docId) return false;
 
   const auth = getAuth();
   const docs = google.docs({ version: "v1", auth });
   const insertAt = await getDocEndIndex(docs, docId);
 
-  const meetingLabel = MEETING_TYPE_LABELS[metadata.type] ?? "Meeting";
+  const meetingLabel = await resolveMeetingTypeLabel(metadata.type);
   const dateStr = formatHumanDate(metadata.date);
   const title = metadata.title
     ? `${metadata.title} — ${meetingLabel}`
@@ -373,7 +392,7 @@ export async function appendActionItemsToGoogleSheets(
   if (data.actionItems.length === 0) return;
 
   const dateStr = formatShortDate(metadata.date);
-  const meetingLabel = MEETING_TYPE_LABELS[metadata.type] ?? "Meeting";
+  const meetingLabel = await resolveMeetingTypeLabel(metadata.type);
 
   const rows = data.actionItems.map((item) => [
     dateStr,

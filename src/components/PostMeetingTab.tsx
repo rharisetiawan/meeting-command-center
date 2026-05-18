@@ -1,11 +1,8 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import {
-  MEETING_TYPE_LABELS,
-  type MeetingType,
-  type ProcessResponse,
-} from "@/lib/types";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { MeetingType, ProcessResponse } from "@/lib/types";
+import { useMeetingTypes } from "@/hooks/useMeetingTypes";
 import ResultsPanel from "./ResultsPanel";
 
 function todayIsoDate(): string {
@@ -16,6 +13,7 @@ function todayIsoDate(): string {
 }
 
 export default function PostMeetingTab() {
+  const { meetingTypes, loading: loadingTypes } = useMeetingTypes();
   const [transcript, setTranscript] = useState("");
   const [recordingUrl, setRecordingUrl] = useState("");
   const [meetingType, setMeetingType] = useState<MeetingType>("jeremy_jd");
@@ -27,6 +25,18 @@ export default function PostMeetingTab() {
   const [result, setResult] = useState<ProcessResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+
+  // If the currently-selected meeting type id no longer exists in the
+  // dynamic list (because user deleted it in Preferences), fall back to
+  // the first available type to keep the form valid.
+  useEffect(() => {
+    if (loadingTypes) return;
+    if (meetingTypes.length === 0) return;
+    if (!meetingTypes.some((t) => t.id === meetingType)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setMeetingType(meetingTypes[0].id);
+    }
+  }, [loadingTypes, meetingTypes, meetingType]);
 
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
@@ -123,16 +133,15 @@ export default function PostMeetingTab() {
             <select
               id="meeting-type"
               value={meetingType}
-              onChange={(e) => setMeetingType(e.target.value as MeetingType)}
+              onChange={(e) => setMeetingType(e.target.value)}
+              disabled={loadingTypes && meetingTypes.length === 0}
               className="w-full px-4 py-3 rounded-xl bg-surface border border-border text-foreground focus:outline-none input-glow transition-all"
             >
-              {(Object.keys(MEETING_TYPE_LABELS) as MeetingType[]).map(
-                (key) => (
-                  <option key={key} value={key}>
-                    {MEETING_TYPE_LABELS[key]}
-                  </option>
-                )
-              )}
+              {meetingTypes.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
             </select>
           </div>
           <div className="space-y-2">
@@ -212,7 +221,9 @@ export default function PostMeetingTab() {
                 ? `${transcript.split(/\s+/).filter(Boolean).length} kata`
                 : "Belum ada transcript"}
             </span>
-            <span className="hidden sm:block">⌘ / Ctrl + Enter untuk submit</span>
+            <span className="hidden sm:block">
+              ⌘ / Ctrl + Enter untuk submit
+            </span>
           </div>
         </div>
 
@@ -223,7 +234,9 @@ export default function PostMeetingTab() {
             className="text-sm font-medium text-muted"
           >
             Link Rekaman{" "}
-            <span className="text-muted/50">(opsional — YouTube private / Drive)</span>
+            <span className="text-muted/50">
+              (opsional — YouTube private / Drive)
+            </span>
           </label>
           <input
             id="recording-url"
