@@ -1,6 +1,6 @@
 # Meeting Command Center
 
-Internal tool untuk otomatisasi workflow meeting:
+Internal tool untuk otomatisasi workflow meeting + reporting harian/mingguan:
 
 1. **Pre-Meeting** — bikin agenda meeting yang gampang di-copy.
 2. **Post-Meeting** — paste transcript Tactiq (atau sumber lain) → LLM (default: **Gemini**)
@@ -11,6 +11,12 @@ Internal tool untuk otomatisasi workflow meeting:
      **pribadi** (opsional).
    - **Action Items** dengan kolom Status (`Pending` / `In Progress` / `Done` /
      `Blocked`) → otomatis di-append ke Google Sheet tracker.
+3. **Weekly Digest** — backlog tracker + 1-klik compose pesan rekap mingguan
+   untuk Jeremy (English).
+   - Persistent backlog di Google Sheet tab **Tracker**.
+   - Quick-add form supaya tidak perlu buka Sheet manual.
+   - Compose digest: filter by week range, kirim ke Gemini, hasilnya
+     langsung siap di-copy.
 
 Stack: **Next.js 16 (App Router)**, React 19, TypeScript 5, Tailwind v4, `@google/genai`,
 `googleapis`.
@@ -185,6 +191,61 @@ Response (success):
 
 ---
 
+## Weekly Digest (tab #3)
+
+Workflow dirancang untuk **Hari sebagai Production Manager** yang harus kirim
+rekap mingguan ke Jeremy. Tujuan utamanya: **single source of truth** untuk
+backlog harian, dan **1-klik compose** untuk pesan mingguan.
+
+### Sheet schema (tab `Tracker`)
+
+App otomatis bikin tab `Tracker` di **Spreadsheet yang sama** dengan
+`GOOGLE_SHEET_ID` (jadi tidak perlu spreadsheet kedua). Header row:
+
+| Col | Field         | Notes                                            |
+| --- | ------------- | ------------------------------------------------ |
+| A   | ID            | Auto-generated, jangan edit manual.              |
+| B   | Created       | YYYY-MM-DD, auto.                                |
+| C   | LastUpdated   | YYYY-MM-DD. Edit manual kalau update item.       |
+| D   | Topic         | Required. Short title.                           |
+| E   | Status        | `To Discuss` / `In Progress` / `Blocked` / `On Hold` / `Done` |
+| F   | Priority      | `Urgent` / `High` / `Medium` / `Low`             |
+| G   | Stakeholder   | Jeremy / JD / Melvil / Self / ...                |
+| H   | Source        | Mis. "Meeting JD 2026-05-11", "Self note".       |
+| I   | NextAction    | Concrete next step.                              |
+| J   | Notes         | Longer context, links, decisions.                |
+
+### Daily routine (5-10 menit)
+
+**Pagi:** buka tab Weekly Digest → lihat backlog summary di atas.
+**Setelah meeting:** pakai tab Post-Meeting (action items otomatis ke Sheet1
+tracker; tambah item strategis ke Tracker manual via Quick-Add kalau perlu).
+**Selama hari:** kalau ada follow-up baru / catatan baru → Quick-Add form di
+tab Weekly Digest.
+**Update status:** edit langsung di Google Sheet tab `Tracker` (kolom Status
++ LastUpdated).
+
+### Mingguan (sebelum meeting Jeremy)
+
+1. Buka tab Weekly Digest.
+2. Atur Week start / Week end (default: minggu berjalan, Senin → Minggu).
+3. (Opsional) Isi **Focus areas** atau **Extra context**.
+4. Klik **Generate digest**.
+5. Review hasil → Copy full message → kirim ke Jeremy via Slack/email.
+
+Item yang masuk digest:
+- Item dengan `LastUpdated` di dalam week range, **DAN/ATAU**
+- Item yang masih open (status != Done), supaya Jeremy dapat full picture
+  backlog yang masih pending.
+
+### Tone
+
+Output digest sengaja dibikin **English Hari-style** (sedikit imperfect
+grammar, conversational), bukan ChatGPT-perfect. Tujuannya supaya Jeremy
+tahu ini benar-benar dari Hari, bukan output mentah AI.
+
+---
+
 ## Scripts
 
 ```bash
@@ -206,3 +267,5 @@ Yang belum (Jalur A scope minimal):
 - ❑ Tab "Action Items Tracker" untuk update Status dari UI (sekarang harus edit Sheet
   manual).
 - ❑ Auth: upgrade ke Google OAuth allowlist kalau ada >1 user.
+- ❑ Weekly Digest: edit/delete row tracker dari UI (sekarang masih append-only).
+- ❑ Weekly Digest: auto-import action items dari Sheet1 (post-meeting) ke Tracker.
