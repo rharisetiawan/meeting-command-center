@@ -5,10 +5,17 @@ import { useRouter } from "next/navigation";
 import TabSwitcher from "@/components/TabSwitcher";
 import PreMeetingTab from "@/components/PreMeetingTab";
 import PostMeetingTab from "@/components/PostMeetingTab";
+import ComprehensiveRecapTab from "@/components/ComprehensiveRecapTab";
 import WeeklyDigestTab from "@/components/WeeklyDigestTab";
 import PreferencesTab from "@/components/PreferencesTab";
 
-const TABS = ["Pre-Meeting", "Post-Meeting", "Weekly Digest", "Preferences"];
+const TABS = [
+  "Pre-Meeting",
+  "Post-Meeting",
+  "Recap",
+  "Weekly Digest",
+  "Preferences",
+];
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState(0);
@@ -76,8 +83,9 @@ export default function Home() {
           <div key={activeTab}>
             {activeTab === 0 && <PreMeetingTab />}
             {activeTab === 1 && <PostMeetingTab />}
-            {activeTab === 2 && <WeeklyDigestTab />}
-            {activeTab === 3 && <PreferencesTab />}
+            {activeTab === 2 && <ComprehensiveRecapTab />}
+            {activeTab === 3 && <WeeklyDigestTab />}
+            {activeTab === 4 && <PreferencesTab />}
           </div>
         </main>
 

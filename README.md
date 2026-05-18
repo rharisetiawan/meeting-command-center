@@ -3,7 +3,7 @@
 Internal tool untuk otomatisasi workflow meeting + reporting harian/mingguan:
 
 1. **Pre-Meeting** — bikin agenda meeting yang gampang di-copy.
-2. **Post-Meeting** — paste transcript Tactiq (atau sumber lain) → LLM (default: **Gemini**)
+2. **Post-Meeting** (Mode 2 — full auto) — paste transcript Tactiq (atau sumber lain) → LLM (default: **Gemini**)
    ekstrak jadi **dual output**:
    - **Executive Outline** (Progress / Priorities / Decisions / Action Items) → otomatis
      ke-sync ke Google Doc **shared** untuk leadership.
@@ -11,7 +11,13 @@ Internal tool untuk otomatisasi workflow meeting + reporting harian/mingguan:
      **pribadi** (opsional).
    - **Action Items** dengan kolom Status (`Pending` / `In Progress` / `Done` /
      `Blocked`) → otomatis di-append ke Google Sheet tracker.
-3. **Weekly Digest** — backlog tracker + 1-klik compose pesan rekap mingguan
+3. **Comprehensive Recap** (Mode 3 — Hybrid 2-step) — untuk meeting padat
+   (board, planning, retro). Step 1: generate recap lengkap dari transkrip
+   (Context, Exec Summary, Discussion Points, Decisions, Action Items, Open
+   Questions, Risks, Next Steps). Step 2: review &amp; edit di UI, lalu pilih
+   sendiri tujuan sync (Exec Doc / Internal Doc / Sheet1 / Tracker — masing-
+   masing independent).
+4. **Weekly Digest** — backlog tracker + 1-klik compose pesan rekap mingguan
    untuk Jeremy (English).
    - Persistent backlog di Google Sheet tab **Tracker**.
    - Quick-add form supaya tidak perlu buka Sheet manual.
@@ -269,3 +275,5 @@ Yang belum (Jalur A scope minimal):
 - ❑ Auth: upgrade ke Google OAuth allowlist kalau ada >1 user.
 - ❑ Weekly Digest: edit/delete row tracker dari UI (sekarang masih append-only).
 - ❑ Weekly Digest: auto-import action items dari Sheet1 (post-meeting) ke Tracker.
+- ❑ Comprehensive Recap: simpan draft di localStorage biar tidak hilang kalau
+  refresh sebelum sync.

@@ -10,6 +10,7 @@ import {
   ACTION_ITEM_STATUSES,
   MEETING_TYPE_LABELS,
   type ActionItemStatus,
+  type ComprehensiveRecapOutput,
   type MeetingMetadata,
   type MeetingOutput,
   type TrackerItem,
@@ -281,6 +282,231 @@ function renderDigestPlaintext(d: WeeklyDigestOutput): string {
     .join("\n");
 }
 
+// ============================================================
+// Comprehensive Recap (Mode 3) — schema + prompts
+// ============================================================
+
+const RECAP_DECISION_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    decision: { type: Type.STRING },
+    rationale: { type: Type.STRING },
+  },
+  required: ["decision"],
+};
+
+const RECAP_DISCUSSION_POINT_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    topic: { type: Type.STRING },
+    summary: { type: Type.STRING },
+  },
+  required: ["topic", "summary"],
+};
+
+const RECAP_RISK_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    risk: { type: Type.STRING },
+    mitigation: { type: Type.STRING },
+  },
+  required: ["risk"],
+};
+
+const RECAP_NEXT_STEP_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    step: { type: Type.STRING },
+    when: { type: Type.STRING },
+  },
+  required: ["step"],
+};
+
+const COMPREHENSIVE_RECAP_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    context: {
+      type: Type.STRING,
+      description:
+        "1-2 paragraf konteks meeting: kenapa meeting ini terjadi, siapa peserta, latar belakang singkat. Bahasa Indonesia.",
+    },
+    executiveSummary: {
+      type: Type.STRING,
+      description:
+        "TL;DR 2-3 kalimat untuk leadership. Padat, bisa di-skim dalam 10 detik. Bahasa Indonesia.",
+    },
+    discussionPoints: {
+      type: Type.ARRAY,
+      description:
+        "Daftar topik yang dibahas, dengan ringkasan substansi tiap topik. Urutkan sesuai alur meeting.",
+      items: RECAP_DISCUSSION_POINT_SCHEMA,
+    },
+    decisions: {
+      type: Type.ARRAY,
+      description:
+        "Keputusan yang disepakati. Sertakan rationale (alasan) bila terungkap di transkrip.",
+      items: RECAP_DECISION_SCHEMA,
+    },
+    actionItems: {
+      type: Type.ARRAY,
+      description:
+        "Action items dari meeting. Default status 'Pending' kecuali transkrip menunjukkan sebaliknya.",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          task: { type: Type.STRING },
+          pic: { type: Type.STRING },
+          timeline: { type: Type.STRING },
+          status: {
+            type: Type.STRING,
+            enum: ACTION_ITEM_STATUSES as unknown as string[],
+          },
+        },
+        required: ["task", "pic", "timeline", "status"],
+      },
+    },
+    openQuestions: {
+      type: Type.ARRAY,
+      description:
+        "Pertanyaan yang muncul tapi belum terjawab di meeting. Setiap item satu kalimat pendek.",
+      items: { type: Type.STRING },
+    },
+    risks: {
+      type: Type.ARRAY,
+      description:
+        "Risiko, blocker, atau concern yang teridentifikasi. Sertakan mitigation kalau dibahas.",
+      items: RECAP_RISK_SCHEMA,
+    },
+    nextSteps: {
+      type: Type.ARRAY,
+      description:
+        "Langkah follow-up berikut dalam timeline. Berbeda dari actionItems karena lebih bersifat fase/tahap, bukan tugas individu.",
+      items: RECAP_NEXT_STEP_SCHEMA,
+    },
+  },
+  required: [
+    "context",
+    "executiveSummary",
+    "discussionPoints",
+    "decisions",
+    "actionItems",
+    "openQuestions",
+    "risks",
+    "nextSteps",
+  ],
+};
+
+function buildRecapSystemPrompt(
+  metadata: MeetingMetadata,
+  extraContext?: string
+): string {
+  const typeLabel = MEETING_TYPE_LABELS[metadata.type] ?? metadata.type;
+  const participants =
+    metadata.participants && metadata.participants.length > 0
+      ? metadata.participants.join(", ")
+      : "(tidak disebutkan)";
+
+  return `Anda adalah senior meeting analyst untuk tim internal. Tugas Anda menghasilkan COMPREHENSIVE RECAP — versi paling lengkap dan terstruktur dari sebuah meeting.
+
+Berbeda dari Executive Outline biasa, recap ini akan di-REVIEW dan di-EDIT oleh user sebelum di-sync. Karena itu, hasilnya harus DETAILED, FAKTUAL, dan TIDAK MENYEMBUNYIKAN nuansa diskusi.
+
+Konteks meeting:
+- Tipe: ${typeLabel}
+- Tanggal: ${metadata.date}
+- Peserta: ${participants}
+${metadata.title ? `- Judul: ${metadata.title}` : ""}
+${extraContext ? `\nKonteks tambahan dari user:\n${extraContext}` : ""}
+
+Aturan output:
+1. Output HARUS valid JSON sesuai schema. Bahasa: Indonesia (kecuali nama orang/term teknis).
+2. **context**: 1-2 paragraf — kenapa meeting ini, latar belakang singkat. Jangan mengulang nama peserta yang sudah tertera di metadata.
+3. **executiveSummary**: 2-3 kalimat. Bayangkan Jeremy hanya punya 10 detik untuk baca.
+4. **discussionPoints**: bullet per topik, urut sesuai alur meeting. \`summary\` boleh 1-3 kalimat.
+5. **decisions**: setiap keputusan jelas, plus \`rationale\` (alasan) kalau eksplisit.
+6. **actionItems**: setiap item harus punya owner spesifik (\`pic\`). Kalau tidak disebut, pakai 'TBD'.
+7. **openQuestions**: pertanyaan yang muncul tapi belum jawab. Format kalimat tanya, satu baris.
+8. **risks**: risiko, blocker, concern. Sertakan \`mitigation\` kalau dibahas.
+9. **nextSteps**: bedakan dengan actionItems — ini fase / milestone berikutnya, bukan tugas individu.
+
+Kalau suatu section tidak ada di transkrip, return array kosong. Jangan invent data.`;
+}
+
+function validateComprehensiveRecapOutput(
+  data: unknown
+): ComprehensiveRecapOutput {
+  if (!data || typeof data !== "object") {
+    throw new Error("Gemini comprehensive recap response is not an object.");
+  }
+  const obj = data as Record<string, unknown>;
+
+  for (const k of ["context", "executiveSummary"]) {
+    if (typeof obj[k] !== "string") {
+      throw new Error(`Comprehensive recap missing string field: ${k}.`);
+    }
+  }
+
+  if (!Array.isArray(obj.discussionPoints)) {
+    throw new Error("Comprehensive recap discussionPoints must be array.");
+  }
+  for (const dp of obj.discussionPoints) {
+    const x = dp as Record<string, unknown>;
+    if (typeof x?.topic !== "string" || typeof x?.summary !== "string") {
+      throw new Error("Invalid discussion point shape.");
+    }
+  }
+
+  if (!Array.isArray(obj.decisions)) {
+    throw new Error("Comprehensive recap decisions must be array.");
+  }
+  for (const d of obj.decisions) {
+    const x = d as Record<string, unknown>;
+    if (typeof x?.decision !== "string") {
+      throw new Error("Invalid decision shape.");
+    }
+  }
+
+  if (!Array.isArray(obj.actionItems)) {
+    throw new Error("Comprehensive recap actionItems must be array.");
+  }
+  for (const a of obj.actionItems) {
+    const x = a as Record<string, unknown>;
+    if (
+      typeof x?.task !== "string" ||
+      typeof x?.pic !== "string" ||
+      typeof x?.timeline !== "string" ||
+      typeof x?.status !== "string" ||
+      !ACTION_ITEM_STATUSES.includes(x.status as ActionItemStatus)
+    ) {
+      throw new Error("Invalid action item shape in comprehensive recap.");
+    }
+  }
+
+  if (
+    !Array.isArray(obj.openQuestions) ||
+    !obj.openQuestions.every((q) => typeof q === "string")
+  ) {
+    throw new Error("openQuestions must be array of strings.");
+  }
+
+  if (!Array.isArray(obj.risks)) {
+    throw new Error("risks must be array.");
+  }
+  for (const r of obj.risks) {
+    const x = r as Record<string, unknown>;
+    if (typeof x?.risk !== "string") throw new Error("Invalid risk shape.");
+  }
+
+  if (!Array.isArray(obj.nextSteps)) {
+    throw new Error("nextSteps must be array.");
+  }
+  for (const n of obj.nextSteps) {
+    const x = n as Record<string, unknown>;
+    if (typeof x?.step !== "string") throw new Error("Invalid nextStep shape.");
+  }
+
+  return data as ComprehensiveRecapOutput;
+}
+
 function validateOutput(data: unknown): MeetingOutput {
   if (!data || typeof data !== "object") {
     throw new Error("Gemini response is not an object.");
@@ -439,5 +665,53 @@ export const geminiProvider: LLMProvider = {
       );
     }
     return validateDigestOutput(parsed);
+  },
+
+  async generateComprehensiveRecap(
+    transcript: string,
+    metadata: MeetingMetadata,
+    extraContext?: string
+  ): Promise<ComprehensiveRecapOutput> {
+    const apiKey = await getGeminiApiKey();
+    if (!apiKey) {
+      throw new Error(
+        "Gemini API key belum di-set. Buka tab Preferences → LLM Settings, atau set GEMINI_API_KEY di env."
+      );
+    }
+    const model = await getGeminiModel();
+    const ai = getClient(apiKey);
+
+    const response = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Analisis transkrip meeting berikut dan kembalikan JSON COMPREHENSIVE RECAP sesuai schema.\n\n--- TRANSCRIPT START ---\n${transcript}\n--- TRANSCRIPT END ---`,
+            },
+          ],
+        },
+      ],
+      config: {
+        systemInstruction: buildRecapSystemPrompt(metadata, extraContext),
+        responseMimeType: "application/json",
+        responseJsonSchema: COMPREHENSIVE_RECAP_SCHEMA,
+      },
+    });
+
+    const text = response.text;
+    if (!text) {
+      throw new Error("Gemini returned empty comprehensive recap response.");
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error(
+        `Failed to parse Gemini comprehensive recap response as JSON. Raw: ${text.slice(0, 200)}...`
+      );
+    }
+    return validateComprehensiveRecapOutput(parsed);
   },
 };

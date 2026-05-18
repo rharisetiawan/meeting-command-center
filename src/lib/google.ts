@@ -14,6 +14,7 @@ import { google } from "googleapis";
 import type { docs_v1 } from "googleapis";
 import {
   MEETING_TYPE_LABELS,
+  type ComprehensiveRecapOutput,
   type MeetingMetadata,
   type MeetingOutput,
 } from "./types";
@@ -395,6 +396,265 @@ export async function appendActionItemsToGoogleSheets(
   const meetingLabel = await resolveMeetingTypeLabel(metadata.type);
 
   const rows = data.actionItems.map((item) => [
+    dateStr,
+    meetingLabel,
+    item.task,
+    item.pic,
+    item.timeline,
+    item.status,
+  ]);
+
+  await sheets.spreadsheets.values.append({
+    spreadsheetId: sheetId,
+    range: "Sheet1!A:F",
+    valueInputOption: "USER_ENTERED",
+    requestBody: { values: rows },
+  });
+}
+
+
+// ============================================================
+// Comprehensive Recap (Mode 3) — Google Workspace sync helpers
+// ============================================================
+
+/**
+ * Render comprehensive recap → Executive Doc.
+ * Format compact: heading, exec summary, decisions, action items.
+ * Tujuannya tetap "leadership-friendly" — tidak ke-flooded dengan
+ * discussion points panjang (itu masuk Internal Doc).
+ */
+export async function appendComprehensiveRecapToExecutiveDoc(
+  recap: ComprehensiveRecapOutput,
+  metadata: MeetingMetadata
+): Promise<void> {
+  const { getGoogleDocId } = await import("./settings");
+  const docId = await getGoogleDocId();
+  if (!docId) {
+    throw new Error(
+      "Google Doc ID (executive) belum di-set. Buka tab Preferences → Google Workspace, atau set GOOGLE_DOC_ID di env."
+    );
+  }
+
+  const auth = getAuth();
+  const docs = google.docs({ version: "v1", auth });
+  const insertAt = await getDocEndIndex(docs, docId);
+
+  const meetingLabel = await resolveMeetingTypeLabel(metadata.type);
+  const dateStr = formatHumanDate(metadata.date);
+  const title = metadata.title
+    ? `${metadata.title} — ${meetingLabel}`
+    : `${meetingLabel} Meeting`;
+
+  const blocks: Array<{ text: string; style?: "HEADING_2" | "HEADING_3" }> = [
+    { text: "\n" },
+    { text: `${title} — ${dateStr}\n`, style: "HEADING_2" },
+  ];
+
+  if (metadata.participants && metadata.participants.length > 0) {
+    blocks.push({ text: `Peserta: ${metadata.participants.join(", ")}\n` });
+  }
+  if (metadata.recordingUrl) {
+    blocks.push({ text: `Rekaman: ${metadata.recordingUrl}\n` });
+  }
+
+  // TL;DR
+  if (recap.executiveSummary?.trim()) {
+    blocks.push(
+      { text: "\n" },
+      { text: "TL;DR\n", style: "HEADING_3" },
+      { text: `${recap.executiveSummary.trim()}\n` }
+    );
+  }
+
+  // Decisions
+  if (recap.decisions.length > 0) {
+    blocks.push({ text: "\n" }, { text: "Keputusan\n", style: "HEADING_3" });
+    for (const d of recap.decisions) {
+      const line = d.rationale
+        ? `• ${d.decision} — ${d.rationale}\n`
+        : `• ${d.decision}\n`;
+      blocks.push({ text: line });
+    }
+  }
+
+  // Action items
+  if (recap.actionItems.length > 0) {
+    blocks.push({ text: "\n" }, { text: "Action Items\n", style: "HEADING_3" });
+    for (const ai of recap.actionItems) {
+      blocks.push({
+        text: `• [${ai.status}] ${ai.task} — ${ai.pic} — ${ai.timeline}\n`,
+      });
+    }
+  }
+
+  // Next steps (kalau ada)
+  if (recap.nextSteps.length > 0) {
+    blocks.push({ text: "\n" }, { text: "Next Steps\n", style: "HEADING_3" });
+    for (const ns of recap.nextSteps) {
+      const line = ns.when ? `• ${ns.step} (${ns.when})\n` : `• ${ns.step}\n`;
+      blocks.push({ text: line });
+    }
+  }
+
+  blocks.push({ text: "\n" });
+
+  const requests = buildDocRequests(insertAt, blocks);
+  await docs.documents.batchUpdate({
+    documentId: docId,
+    requestBody: { requests },
+  });
+}
+
+/**
+ * Render comprehensive recap → Internal Doc.
+ * Format full: semua section termasuk context, discussion points,
+ * open questions, risks. Untuk arsip pribadi.
+ */
+export async function appendComprehensiveRecapToInternalDoc(
+  recap: ComprehensiveRecapOutput,
+  metadata: MeetingMetadata
+): Promise<boolean> {
+  const { getGoogleDocInternalId } = await import("./settings");
+  const docId = await getGoogleDocInternalId();
+  if (!docId) {
+    throw new Error(
+      "Google Doc ID (internal) belum di-set. Buka tab Preferences → Google Workspace, atau set GOOGLE_DOC_INTERNAL_ID di env."
+    );
+  }
+
+  const auth = getAuth();
+  const docs = google.docs({ version: "v1", auth });
+  const insertAt = await getDocEndIndex(docs, docId);
+
+  const meetingLabel = await resolveMeetingTypeLabel(metadata.type);
+  const dateStr = formatHumanDate(metadata.date);
+  const title = metadata.title
+    ? `${metadata.title} — ${meetingLabel}`
+    : `${meetingLabel} Meeting`;
+
+  const blocks: Array<{ text: string; style?: "HEADING_2" | "HEADING_3" }> = [
+    { text: "\n" },
+    { text: `${title} — ${dateStr} (Comprehensive Recap)\n`, style: "HEADING_2" },
+  ];
+
+  if (metadata.participants && metadata.participants.length > 0) {
+    blocks.push({ text: `Peserta: ${metadata.participants.join(", ")}\n` });
+  }
+  if (metadata.recordingUrl) {
+    blocks.push({ text: `Rekaman: ${metadata.recordingUrl}\n` });
+  }
+
+  if (recap.context?.trim()) {
+    blocks.push(
+      { text: "\n" },
+      { text: "Context\n", style: "HEADING_3" },
+      { text: `${recap.context.trim()}\n` }
+    );
+  }
+
+  if (recap.executiveSummary?.trim()) {
+    blocks.push(
+      { text: "\n" },
+      { text: "Executive Summary\n", style: "HEADING_3" },
+      { text: `${recap.executiveSummary.trim()}\n` }
+    );
+  }
+
+  if (recap.discussionPoints.length > 0) {
+    blocks.push(
+      { text: "\n" },
+      { text: "Discussion Points\n", style: "HEADING_3" }
+    );
+    for (const dp of recap.discussionPoints) {
+      blocks.push({ text: `• ${dp.topic}\n` });
+      if (dp.summary?.trim()) {
+        blocks.push({ text: `   ${dp.summary.trim()}\n` });
+      }
+    }
+  }
+
+  if (recap.decisions.length > 0) {
+    blocks.push({ text: "\n" }, { text: "Decisions\n", style: "HEADING_3" });
+    for (const d of recap.decisions) {
+      const line = d.rationale
+        ? `• ${d.decision} — ${d.rationale}\n`
+        : `• ${d.decision}\n`;
+      blocks.push({ text: line });
+    }
+  }
+
+  if (recap.actionItems.length > 0) {
+    blocks.push({ text: "\n" }, { text: "Action Items\n", style: "HEADING_3" });
+    for (const ai of recap.actionItems) {
+      blocks.push({
+        text: `• [${ai.status}] ${ai.task} — ${ai.pic} — ${ai.timeline}\n`,
+      });
+    }
+  }
+
+  if (recap.openQuestions.length > 0) {
+    blocks.push(
+      { text: "\n" },
+      { text: "Open Questions\n", style: "HEADING_3" }
+    );
+    for (const q of recap.openQuestions) {
+      blocks.push({ text: `• ${q}\n` });
+    }
+  }
+
+  if (recap.risks.length > 0) {
+    blocks.push({ text: "\n" }, { text: "Risks\n", style: "HEADING_3" });
+    for (const r of recap.risks) {
+      const line = r.mitigation
+        ? `• ${r.risk} — Mitigation: ${r.mitigation}\n`
+        : `• ${r.risk}\n`;
+      blocks.push({ text: line });
+    }
+  }
+
+  if (recap.nextSteps.length > 0) {
+    blocks.push({ text: "\n" }, { text: "Next Steps\n", style: "HEADING_3" });
+    for (const ns of recap.nextSteps) {
+      const line = ns.when ? `• ${ns.step} (${ns.when})\n` : `• ${ns.step}\n`;
+      blocks.push({ text: line });
+    }
+  }
+
+  blocks.push({ text: "\n" });
+
+  const requests = buildDocRequests(insertAt, blocks);
+  await docs.documents.batchUpdate({
+    documentId: docId,
+    requestBody: { requests },
+  });
+  return true;
+}
+
+/**
+ * Append action items dari ComprehensiveRecap ke Sheet1 (legacy tracker).
+ * Reuses kolom yang sama dengan flow Post-Meeting.
+ */
+export async function appendComprehensiveRecapActionItemsToSheet(
+  recap: ComprehensiveRecapOutput,
+  metadata: MeetingMetadata
+): Promise<void> {
+  if (recap.actionItems.length === 0) return;
+
+  const sheetId = process.env.GOOGLE_SHEET_ID;
+  if (!sheetId) {
+    throw new Error(
+      "GOOGLE_SHEET_ID tidak ter-set. Tambah ke environment (lihat .env.example)."
+    );
+  }
+
+  const auth = getAuth();
+  const sheets = google.sheets({ version: "v4", auth });
+  await ensureSheetHeader(sheets, sheetId);
+
+  const dateStr = formatShortDate(metadata.date);
+  const meetingLabel = await resolveMeetingTypeLabel(metadata.type);
+
+  const rows = recap.actionItems.map((item) => [
     dateStr,
     meetingLabel,
     item.task,

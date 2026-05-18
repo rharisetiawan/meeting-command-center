@@ -167,6 +167,103 @@ export interface WeeklyDigestResponse {
 }
 
 // ============================================================
+// Comprehensive Recap (Mode 3 — Hybrid API + Manual 2-step)
+//
+// Tujuan: untuk meeting "padat" (board, planning, retro) di mana user
+// butuh recap LEBIH LENGKAP dari Executive Outline biasa, dan ingin
+// REVIEW + EDIT sebelum di-sync ke Workspace. Output mencakup:
+//   - context        : ringkasan konteks meeting (siapa, kenapa)
+//   - executiveSummary: 2-3 kalimat TL;DR untuk leadership
+//   - discussionPoints: bullet detailed (apa yang dibahas)
+//   - decisions      : keputusan + rationale
+//   - actionItems    : task + owner + due + status
+//   - openQuestions  : pertanyaan yang belum terjawab
+//   - risks          : risiko / blocker yang teridentifikasi
+//   - nextSteps      : langkah berikut dalam timeline
+//
+// Flow 2-step:
+//   Step 1 — POST /api/comprehensive-recap (transcript -> recap JSON).
+//   Step 2 — User edit di UI, lalu POST /api/comprehensive-recap/sync
+//            dengan flag-flag (toExecDoc, toInternalDoc, toSheet,
+//            toTracker) untuk pilih tujuan sync.
+// ============================================================
+
+export interface RecapDecision {
+  decision: string;
+  rationale?: string;
+}
+
+export interface RecapDiscussionPoint {
+  topic: string;
+  summary: string;
+}
+
+export interface RecapRisk {
+  risk: string;
+  mitigation?: string;
+}
+
+export interface RecapNextStep {
+  step: string;
+  when?: string; // free text mis. "Senin depan", "before May 25"
+}
+
+export interface ComprehensiveRecapOutput {
+  context: string;
+  executiveSummary: string;
+  discussionPoints: RecapDiscussionPoint[];
+  decisions: RecapDecision[];
+  actionItems: ActionItem[];
+  openQuestions: string[];
+  risks: RecapRisk[];
+  nextSteps: RecapNextStep[];
+}
+
+export interface ComprehensiveRecapRequest {
+  transcript: string;
+  metadata: MeetingMetadata;
+  /** Optional free-form context user wants the LLM to take into account. */
+  extraContext?: string;
+}
+
+export interface ComprehensiveRecapResponse {
+  success: boolean;
+  data?: ComprehensiveRecapOutput;
+  error?: string;
+}
+
+export interface ComprehensiveRecapSyncTargets {
+  /** Append exec summary + decisions + action items to Executive Doc. */
+  toExecDoc: boolean;
+  /** Append full long-form recap to Internal Doc. */
+  toInternalDoc: boolean;
+  /** Append action items to legacy Sheet1 tracker. */
+  toSheet: boolean;
+  /** Append action items as rows in Tracker tab (so they show up in Weekly Digest). */
+  toTracker: boolean;
+}
+
+export interface ComprehensiveRecapSyncRequest {
+  recap: ComprehensiveRecapOutput;
+  metadata: MeetingMetadata;
+  targets: ComprehensiveRecapSyncTargets;
+}
+
+export interface ComprehensiveRecapSyncResponse {
+  success: boolean;
+  /** Per-target outcome. true = synced, false = skipped, "error" = attempted+failed. */
+  results?: {
+    execDoc: "synced" | "skipped" | "error";
+    internalDoc: "synced" | "skipped" | "error";
+    sheet: "synced" | "skipped" | "error";
+    tracker: "synced" | "skipped" | "error";
+  };
+  errors?: Partial<Record<keyof ComprehensiveRecapSyncTargets, string>>;
+  trackerItemsAdded?: number;
+  error?: string;
+}
+
+// ============================================================
 // Tracker CRUD types
 // ============================================================
 
