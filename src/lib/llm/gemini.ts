@@ -12,6 +12,9 @@ import {
   type ActionItemStatus,
   type MeetingMetadata,
   type MeetingOutput,
+  type TrackerItem,
+  type WeeklyDigestOutput,
+  type WeeklyDigestRequest,
 } from "../types";
 
 const DEFAULT_MODEL = "gemini-2.5-flash";
@@ -117,6 +120,165 @@ Aturan keras:
 - Kalau transkrip terlalu pendek/tidak jelas, tetap return struktur lengkap dengan array kosong atau placeholder reasonable.`;
 }
 
+// ============================================================
+// Weekly Digest schema + prompts
+// ============================================================
+
+const DIGEST_SECTION_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    heading: { type: Type.STRING },
+    bullets: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+    },
+  },
+  required: ["heading", "bullets"],
+};
+
+const DIGEST_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    weekRange: { type: Type.STRING },
+    greeting: { type: Type.STRING },
+    completed: DIGEST_SECTION_SCHEMA,
+    inProgress: DIGEST_SECTION_SCHEMA,
+    blocked: DIGEST_SECTION_SCHEMA,
+    upNext: DIGEST_SECTION_SCHEMA,
+    needInput: DIGEST_SECTION_SCHEMA,
+    closing: { type: Type.STRING },
+  },
+  required: [
+    "weekRange",
+    "greeting",
+    "completed",
+    "inProgress",
+    "blocked",
+    "upNext",
+    "needInput",
+    "closing",
+  ],
+};
+
+function buildDigestSystemPrompt(): string {
+  return `You are a weekly digest writer for a Production Manager (Hari) reporting to the company CEO (Jeremy).
+
+Tone: friendly-professional, conversational. Hari is Indonesian and his English is good but not perfect — small grammar imperfections are OK and even preferred (it should sound like Hari, not like ChatGPT).
+
+Audience: Jeremy. Jeremy is busy and wants something scannable. He has explicitly asked for "the outline of your notes — what you're working on, in what order".
+
+Hard rules:
+- Output language: ENGLISH only.
+- Bullets must be ONE LINE each. No nested bullets. No long paragraphs.
+- Each bullet should mention WHAT and (where useful) WHY / NEXT STEP.
+- For Blocked items, always say WHAT is blocking + WHAT YOU NEED from Jeremy/JD.
+- For Need-Input items, frame each as a yes/no or A/B question if possible.
+- Don't invent data. If a section is empty, set bullets to [].
+- Keep total length under ~300 words.
+
+Sections meaning:
+- completed: Items finished THIS week (status = Done with lastUpdated in window).
+- inProgress: Items currently being worked on (status = In Progress).
+- blocked: Items where Hari is stuck waiting on someone.
+- upNext: What Hari plans to work on next (To Discuss + On Hold items, or items implied by extra context).
+- needInput: Direct questions Hari needs Jeremy to answer / decide.
+
+The greeting can reference the week, mention "first time sending this format" or similar light context if appropriate.
+The closing should be a one-line sign-off like "Let me know if anything is unclear, talk soon" — Hari-style English.
+`;
+}
+
+function trackerItemsToBullets(items: TrackerItem[]): string {
+  if (items.length === 0) return "(none)";
+  return items
+    .map((it) => {
+      const parts = [
+        `- [${it.status}] [${it.priority}] ${it.topic}`,
+        it.stakeholder ? `stakeholder: ${it.stakeholder}` : "",
+        it.nextAction ? `next: ${it.nextAction}` : "",
+        it.notes ? `notes: ${it.notes.slice(0, 240)}` : "",
+        it.source ? `source: ${it.source}` : "",
+        `updated: ${it.lastUpdated}`,
+      ]
+        .filter(Boolean)
+        .join(" | ");
+      return parts;
+    })
+    .join("\n");
+}
+
+function validateDigestOutput(data: unknown): WeeklyDigestOutput {
+  if (!data || typeof data !== "object") {
+    throw new Error("Gemini digest response is not an object.");
+  }
+  const obj = data as Record<string, unknown>;
+  const requiredStrings = ["weekRange", "greeting", "closing"];
+  for (const k of requiredStrings) {
+    if (typeof obj[k] !== "string") {
+      throw new Error(`Gemini digest missing string field: ${k}.`);
+    }
+  }
+  const sectionKeys = [
+    "completed",
+    "inProgress",
+    "blocked",
+    "upNext",
+    "needInput",
+  ];
+  for (const k of sectionKeys) {
+    const v = obj[k] as { heading?: unknown; bullets?: unknown } | undefined;
+    if (
+      !v ||
+      typeof v.heading !== "string" ||
+      !Array.isArray(v.bullets) ||
+      !v.bullets.every((b) => typeof b === "string")
+    ) {
+      throw new Error(`Gemini digest section invalid: ${k}.`);
+    }
+  }
+
+  const out = obj as unknown as WeeklyDigestOutput;
+  out.fullText = renderDigestPlaintext(out);
+  return out;
+}
+
+function renderDigestPlaintext(d: WeeklyDigestOutput): string {
+  const renderSection = (
+    label: string,
+    section: { heading: string; bullets: string[] }
+  ): string => {
+    const heading = section.heading?.trim() || label;
+    if (!section.bullets || section.bullets.length === 0) {
+      return `${heading}\n  - (nothing this week)`;
+    }
+    return `${heading}\n${section.bullets.map((b) => `  - ${b}`).join("\n")}`;
+  };
+
+  return [
+    `Hi Jeremy,`,
+    ``,
+    `Weekly Update — ${d.weekRange}`,
+    ``,
+    d.greeting?.trim(),
+    ``,
+    renderSection("Completed this week", d.completed),
+    ``,
+    renderSection("In progress", d.inProgress),
+    ``,
+    renderSection("Blocked / Waiting", d.blocked),
+    ``,
+    renderSection("Up next", d.upNext),
+    ``,
+    renderSection("Need your input", d.needInput),
+    ``,
+    d.closing?.trim(),
+    ``,
+    `— Hari`,
+  ]
+    .filter((line) => line !== undefined && line !== null)
+    .join("\n");
+}
+
 function validateOutput(data: unknown): MeetingOutput {
   if (!data || typeof data !== "object") {
     throw new Error("Gemini response is not an object.");
@@ -212,5 +374,68 @@ export const geminiProvider: LLMProvider = {
     }
 
     return validateOutput(parsed);
+  },
+
+  async composeWeeklyDigest(
+    items: TrackerItem[],
+    request: WeeklyDigestRequest
+  ): Promise<WeeklyDigestOutput> {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        "GEMINI_API_KEY is not configured. Add it to your environment (see .env.example)."
+      );
+    }
+    const model = process.env.GEMINI_MODEL ?? DEFAULT_MODEL;
+    const ai = getClient(apiKey);
+
+    const itemsText = trackerItemsToBullets(items);
+    const focus = request.focusAreas?.trim();
+    const extra = request.extraContext?.trim();
+
+    const userPrompt = [
+      `Compose a weekly digest message for Jeremy.`,
+      ``,
+      `Week range: ${request.weekStart} to ${request.weekEnd}`,
+      focus ? `Focus areas this week: ${focus}` : "",
+      extra ? `Extra context Hari wants to share:\n${extra}` : "",
+      ``,
+      `Tracker items in scope (${items.length} total):`,
+      itemsText,
+      ``,
+      `Now produce the structured digest. Keep bullets one-line. English only.`,
+      `For weekRange field, format like "May 12 - May 18, 2026".`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const response = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: userPrompt }],
+        },
+      ],
+      config: {
+        systemInstruction: buildDigestSystemPrompt(),
+        responseMimeType: "application/json",
+        responseJsonSchema: DIGEST_RESPONSE_SCHEMA,
+      },
+    });
+
+    const text = response.text;
+    if (!text) {
+      throw new Error("Gemini returned empty digest response.");
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error(
+        `Failed to parse Gemini digest response as JSON. Raw: ${text.slice(0, 200)}...`
+      );
+    }
+    return validateDigestOutput(parsed);
   },
 };

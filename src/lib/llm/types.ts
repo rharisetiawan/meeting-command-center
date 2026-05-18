@@ -3,7 +3,7 @@
 // Pluggable backend untuk transcript processing.
 // ============================================================
 
-import type { MeetingMetadata, MeetingOutput } from "../types";
+import type { MeetingMetadata, MeetingOutput, TrackerItem, WeeklyDigestOutput, WeeklyDigestRequest } from "../types";
 
 export interface LLMProvider {
   /** Display name (mis. "gemini", "claude") — dipakai di logs & error messages. */
@@ -17,4 +17,13 @@ export interface LLMProvider {
     transcript: string,
     metadata: MeetingMetadata
   ): Promise<MeetingOutput>;
+
+  /**
+   * Compose a weekly digest message (English) from a list of tracker items
+   * scoped to a week range. Used by the Weekly Digest tab.
+   */
+  composeWeeklyDigest(
+    items: TrackerItem[],
+    request: WeeklyDigestRequest
+  ): Promise<WeeklyDigestOutput>;
 }

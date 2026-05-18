@@ -107,6 +107,14 @@ function getAuth(): InstanceType<typeof google.auth.JWT> {
   return cachedAuth;
 }
 
+/**
+ * Public-facing accessor used by other helpers (mis. `tracker.ts`)
+ * supaya tidak perlu duplikasi credential logic.
+ */
+export function getServiceAccountAuth() {
+  return getAuth();
+}
+
 function formatHumanDate(isoDate: string): string {
   const d = new Date(isoDate);
   if (Number.isNaN(d.getTime())) return isoDate;

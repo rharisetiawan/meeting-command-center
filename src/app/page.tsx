@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import TabSwitcher from "@/components/TabSwitcher";
 import PreMeetingTab from "@/components/PreMeetingTab";
 import PostMeetingTab from "@/components/PostMeetingTab";
+import WeeklyDigestTab from "@/components/WeeklyDigestTab";
 
-const TABS = ["Pre-Meeting", "Post-Meeting"];
+const TABS = ["Pre-Meeting", "Post-Meeting", "Weekly Digest"];
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState(0);
@@ -72,7 +73,9 @@ export default function Home() {
         {/* Tab Content */}
         <main className="flex-1">
           <div key={activeTab}>
-            {activeTab === 0 ? <PreMeetingTab /> : <PostMeetingTab />}
+            {activeTab === 0 && <PreMeetingTab />}
+            {activeTab === 1 && <PostMeetingTab />}
+            {activeTab === 2 && <WeeklyDigestTab />}
           </div>
         </main>
 
